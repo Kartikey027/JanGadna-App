@@ -1,4 +1,5 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import 'voter.dart';
 
 // Public client configuration. Access is restricted by Postgres RLS.
@@ -37,7 +38,7 @@ class CloudRegister implements RegisterStore {
     while (true) {
       var query = client.from('voters').select();
       if (all.isNotEmpty) query = query.gt('id', all.last.id!);
-      final page = await query.order('id').limit(500);
+      final page = await query.order('id', ascending: true).limit(500);
       if (page.isEmpty) return all;
       all.addAll(page.map(Voter.fromJson));
     }
