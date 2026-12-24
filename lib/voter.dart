@@ -33,7 +33,7 @@ class Voter {
   Map<String, String> toJson() => {
     for (final f in Field.values) f.key: this[f],
   };
-  late final _normalized = fields.map((f, s) => MapEntry(f, s.toLowerCase()));
+  late final _normalized = fields.map((f, s) => MapEntry(f, searchKey(s)));
   String normalized(Field f) => _normalized[f]!;
   late final address = (
     normalized(Field.colony),
@@ -41,7 +41,7 @@ class Voter {
     normalized(Field.house),
   );
   late final _search = _normalized.values.join(' ');
-  bool matches(String query) => _search.contains(query.trim().toLowerCase());
+  bool matches(String query) => _search.contains(searchKey(query));
 }
 
 enum GroupBy {
@@ -59,14 +59,6 @@ enum GroupBy {
     house => v.address,
     gali => (v.address.$1, v.address.$2),
     colony => v.address.$1,
-  };
-
-  String heading(Voter v) => switch (this) {
-    newest => dayLabel(indiaDay(v.createdAt!)),
-    house =>
-      'House ${v[Field.house]}  ·  Gali ${v[Field.gali]}  ·  ${v[Field.colony]}',
-    gali => 'Gali ${v[Field.gali]}  ·  ${v[Field.colony]}',
-    colony => v[Field.colony],
   };
 
   List<Field> get _sortFields => [
@@ -94,23 +86,51 @@ DateTime indiaDay(DateTime time) {
   return DateTime.utc(local.year, local.month, local.day);
 }
 
-String dayLabel(DateTime day) {
+String dayLabel(DateTime day, {bool hindi = false}) {
   final today = indiaDay(DateTime.now());
-  if (day == today) return 'Today';
-  if (day == today.subtract(const Duration(days: 1))) return 'Yesterday';
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
+  if (day == today) return hindi ? 'आज' : 'Today';
+  if (day == today.subtract(const Duration(days: 1))) {
+    return hindi ? 'कल' : 'Yesterday';
+  }
+  final months = hindi
+      ? const [
+          'जनवरी',
+          'फ़रवरी',
+          'मार्च',
+          'अप्रैल',
+          'मई',
+          'जून',
+          'जुलाई',
+          'अगस्त',
+          'सितंबर',
+          'अक्टूबर',
+          'नवंबर',
+          'दिसंबर',
+        ]
+      : const [
+          'Jan',
+          'Feb',
+          'Mar',
+          'Apr',
+          'May',
+          'Jun',
+          'Jul',
+          'Aug',
+          'Sep',
+          'Oct',
+          'Nov',
+          'Dec',
+        ];
   return '${day.day} ${months[day.month - 1]} ${day.year}';
 }
+
+// A Hindi keyboard may enter ३ for a Gali stored as 3. Keep the original
+// spelling for display and export and use a common key for comparisons.
+String searchKey(String value) => value
+    .trim()
+    .toLowerCase()
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .replaceAllMapped(
+      RegExp('[०-९]'),
+      (m) => (m[0]!.codeUnitAt(0) - 0x966).toString(),
+    );

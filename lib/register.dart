@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'art.dart';
+import 'area.dart';
+import 'language.dart';
 import 'backend.dart';
 import 'editor.dart';
 import 'export.dart';
@@ -23,7 +25,28 @@ class _RegisterPageState extends State<RegisterPage> {
   late final AppLifecycleListener lifecycle;
   GroupBy group = GroupBy.newest;
   bool loading = false, ready = false, exporting = false, editing = false;
-  String? error;
+  Area area = const Area();
+  (String, String)? error;
+  List<Voter> get matches =>
+      all.where((v) => area.includes(v) && v.matches(search.text)).toList();
+  void order(GroupBy by) {
+    group = by;
+    all.sort(group.compare);
+  }
+
+  void changeArea(Area next) {
+    setState(() {
+      search.clear();
+      area = next;
+      order(
+        !area.active
+            ? GroupBy.newest
+            : area.gali == null
+            ? GroupBy.gali
+            : GroupBy.house,
+      );
+    });
+  }
 
   @override
   void initState() {
@@ -61,12 +84,20 @@ class _RegisterPageState extends State<RegisterPage> {
     } on AccessDenied {
       all.clear();
       ready = false;
-      error =
-          'This email is not on the register’s access list. Sign out and use an approved email.';
+      error = (
+        'Sign out and use an approved email.',
+        'लॉग आउट करें और स्वीकृत ईमेल का उपयोग करें।',
+      );
     } catch (_) {
       error = ready
-          ? 'Refresh failed. Showing the last loaded entries.'
-          : 'Could not load the register. Check your connection.';
+          ? (
+              'Refresh failed. Showing the last loaded entries.',
+              'रीफ़्रेश नहीं हुआ। पिछली सूची दिखाई जा रही है।',
+            )
+          : (
+              'Could not load the register. Check your connection.',
+              'सूची नहीं खुली। इंटरनेट कनेक्शन जाँचें।',
+            );
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -86,6 +117,8 @@ class _RegisterPageState extends State<RegisterPage> {
       MaterialPageRoute(
         builder: (_) => Editor(
           existing: voter,
+          colony: area.colony,
+          gali: area.gali,
           store: widget.store,
           onChange: (id, saved) {
             if (!mounted) return;
@@ -94,7 +127,7 @@ class _RegisterPageState extends State<RegisterPage> {
               if (saved != null) all.add(saved);
               if (voter == null) {
                 search.clear();
-                group = GroupBy.newest;
+                if (!area.active) group = GroupBy.newest;
               }
               all.sort(group.compare);
             });
@@ -110,37 +143,219 @@ class _RegisterPageState extends State<RegisterPage> {
   }
 
   Future<void> export() async {
+    final t = context.words;
+    final filtered = area.active || search.text.trim().isNotEmpty;
+    bool? onlyMatches = false;
+    if (filtered) {
+      onlyMatches = await showDialog<bool>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: Text(t('Excel download', 'एक्सेल डाउनलोड')),
+          children: [
+            SimpleDialogOption(
+              onPressed: matches.isEmpty
+                  ? null
+                  : () => Navigator.pop(context, true),
+              child: Text(
+                t(
+                  'Matching voters (${matches.length})',
+                  'चुने हुए मतदाता (${matches.length})',
+                ),
+              ),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(
+                t('All voters (${all.length})', 'सभी मतदाता (${all.length})'),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    if (onlyMatches == null || !mounted) return;
     setState(() => exporting = true);
     try {
-      // Fetch again so another device's most recent entries are included.
       await refresh();
-      if (!mounted || error != null || all.isEmpty) return;
-      final bytes = await compute(workbook, List<Voter>.of(all));
+      if (!mounted || error != null) return;
+      final rows = onlyMatches ? matches : List<Voter>.of(all);
+      if (rows.isEmpty) {
+        notify(t('Nothing to export', 'डाउनलोड के लिए कोई रिकॉर्ड नहीं है'));
+        return;
+      }
+      final bytes = await compute(exportWorkbook, (rows, t.hindi));
       if (!mounted) return;
       final day = indiaDay(DateTime.now()).toIso8601String().split('T').first;
       final file = await FilePicker.saveFile(
-        fileName: 'JanGadna-$day.xlsx',
+        fileName:
+            'Ward-55-Vote-Counter-${onlyMatches ? "filtered-" : ""}$day.xlsx',
         bytes: bytes,
         mimeType:
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       );
       if (mounted && (file != null || kIsWeb)) {
-        notify(kIsWeb ? 'Excel download started' : 'Excel file saved');
+        notify(
+          kIsWeb
+              ? t('Excel download started', 'एक्सेल डाउनलोड शुरू हुआ')
+              : t('Excel file saved', 'एक्सेल फ़ाइल सहेजी गई'),
+        );
       }
     } catch (_) {
-      if (mounted) notify('Could not save the Excel file. Please try again.');
+      if (mounted) {
+        notify(
+          t(
+            'Could not save the Excel file. Please try again.',
+            'एक्सेल फ़ाइल नहीं सहेज सके। फिर कोशिश करें।',
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => exporting = false);
     }
   }
 
+  Widget toolbar(Words t) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 7, 3, 7),
+    child: Row(
+      children: [
+        const Expanded(child: Brand()),
+        const LanguageButton(),
+        IconButton(
+          tooltip: t('Refresh', 'रीफ़्रेश करें'),
+          onPressed: loading ? null : refresh,
+          icon: const Icon(Icons.refresh_rounded),
+        ),
+        PopupMenuButton<String>(
+          tooltip: t('Account', 'खाता'),
+          onSelected: (_) async {
+            try {
+              await widget.signOut();
+            } catch (_) {
+              if (mounted) {
+                notify(
+                  t(
+                    'Could not sign out. Please try again.',
+                    'लॉग आउट नहीं हुआ। फिर कोशिश करें।',
+                  ),
+                );
+              }
+            }
+          },
+          itemBuilder: (_) => [
+            PopupMenuItem(
+              value: 'logout',
+              child: Text(t('Sign out', 'लॉग आउट करें')),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  Widget filters(Words t, List<Voter> rows) {
+    final today = indiaDay(DateTime.now());
+    final count = rows.where((v) => indiaDay(v.createdAt!) == today).length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Summary(
+          total: rows.length,
+          today: count,
+          houses: rows.map((v) => v.address).toSet().length,
+          filtered: area.active || search.text.trim().isNotEmpty,
+        ),
+        const SizedBox(height: 14),
+        AreaFilters(area: area, rows: all, onChanged: changeArea),
+        const SizedBox(height: 10),
+        TextField(
+          controller: search,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            hintText: t(
+              'Search name, address or no.',
+              'नाम, पता या नंबर खोजें',
+            ),
+            prefixIcon: const Icon(Icons.search_rounded),
+            suffixIcon: search.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: t('Clear search', 'खोज हटाएँ'),
+                    onPressed: () => setState(search.clear),
+                    icon: const Icon(Icons.close),
+                  ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                t('Voter list', 'मतदाता सूची'),
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 20,
+                  letterSpacing: -.4,
+                ),
+              ),
+            ),
+            Text(
+              t(
+                '${rows.length} of ${all.length}',
+                '${all.length} में से ${rows.length}',
+              ),
+              style: const TextStyle(color: muted, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: const Color(0xffe5ebe7),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Row(
+              children: [
+                for (final choice in GroupBy.values)
+                  Expanded(
+                    child: Semantics(
+                      selected: group == choice,
+                      button: true,
+                      child: Material(
+                        color: group == choice ? pine : Colors.transparent,
+                        borderRadius: BorderRadius.circular(11),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(11),
+                          onTap: () => setState(() => order(choice)),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                            child: Text(
+                              t.group(choice),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: group == choice ? Colors.white : muted,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final today = indiaDay(DateTime.now());
-    final count = all.where((v) => indiaDay(v.createdAt!) == today).length;
-    final rows = search.text.trim().isEmpty
-        ? all
-        : all.where((v) => v.matches(search.text)).toList();
+    final t = context.words;
+    final rows = matches;
     final counts = <Object, int>{};
     for (final v in rows) {
       counts.update(group.keyOf(v), (n) => n + 1, ifAbsent: () => 1);
@@ -153,47 +368,17 @@ class _RegisterPageState extends State<RegisterPage> {
             constraints: const BoxConstraints(maxWidth: 720),
             child: Column(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 8, 6, 8),
-                  child: Row(
-                    children: [
-                      const Expanded(child: Brand()),
-                      IconButton(
-                        tooltip: 'Refresh',
-                        onPressed: loading ? null : refresh,
-                        icon: const Icon(Icons.refresh_rounded),
-                      ),
-                      PopupMenuButton<String>(
-                        tooltip: 'Account',
-                        onSelected: (_) async {
-                          try {
-                            await widget.signOut();
-                          } catch (_) {
-                            if (mounted) {
-                              notify('Could not sign out. Please try again.');
-                            }
-                          }
-                        },
-                        itemBuilder: (_) => [
-                          const PopupMenuItem(
-                            value: 'logout',
-                            child: Text('Sign out'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
+                toolbar(t),
                 if (loading) const LinearProgressIndicator(minHeight: 2),
-                if (error != null)
+                if (error case final e?)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: Row(
                       children: [
-                        Expanded(child: Text(error!)),
+                        Expanded(child: Text(t(e.$1, e.$2))),
                         TextButton(
                           onPressed: refresh,
-                          child: const Text('Retry'),
+                          child: Text(t('Retry', 'फिर कोशिश करें')),
                         ),
                       ],
                     ),
@@ -210,120 +395,10 @@ class _RegisterPageState extends State<RegisterPage> {
                         physics: const AlwaysScrollableScrollPhysics(),
                         itemCount: rows.isEmpty ? 2 : rows.length + 1,
                         itemBuilder: (context, i) {
-                          if (i == 0) {
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                _Summary(
-                                  total: all.length,
-                                  today: count,
-                                  houses: all
-                                      .map((v) => v.address)
-                                      .toSet()
-                                      .length,
-                                ),
-                                const SizedBox(height: 16),
-                                TextField(
-                                  controller: search,
-                                  onChanged: (_) => setState(() {}),
-                                  decoration: InputDecoration(
-                                    hintText: 'Search name, address or no.',
-                                    prefixIcon: const Icon(
-                                      Icons.search_rounded,
-                                    ),
-                                    suffixIcon: search.text.isEmpty
-                                        ? null
-                                        : IconButton(
-                                            tooltip: 'Clear search',
-                                            onPressed: () =>
-                                                setState(search.clear),
-                                            icon: const Icon(Icons.close),
-                                          ),
-                                  ),
-                                ),
-                                const SizedBox(height: 18),
-                                Row(
-                                  children: [
-                                    const Expanded(
-                                      child: Text(
-                                        'Voter list',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w800,
-                                          fontSize: 21,
-                                          letterSpacing: -.5,
-                                        ),
-                                      ),
-                                    ),
-                                    Text(
-                                      '${rows.length} of ${all.length}',
-                                      style: const TextStyle(
-                                        color: muted,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 10),
-                                DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xffe5ebe7),
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(4),
-                                    child: Row(
-                                      children: [
-                                        for (final choice in GroupBy.values)
-                                          Expanded(
-                                            child: Semantics(
-                                              selected: group == choice,
-                                              button: true,
-                                              child: Material(
-                                                color: group == choice
-                                                    ? pine
-                                                    : Colors.transparent,
-                                                borderRadius:
-                                                    BorderRadius.circular(11),
-                                                child: InkWell(
-                                                  borderRadius:
-                                                      BorderRadius.circular(11),
-                                                  onTap: () => setState(() {
-                                                    group = choice;
-                                                    all.sort(group.compare);
-                                                  }),
-                                                  child: Padding(
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                          vertical: 12,
-                                                        ),
-                                                    child: Text(
-                                                      choice.label,
-                                                      textAlign:
-                                                          TextAlign.center,
-                                                      style: TextStyle(
-                                                        fontSize: 14,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        color: group == choice
-                                                            ? Colors.white
-                                                            : muted,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            );
-                          }
+                          if (i == 0) return filters(t, rows);
                           if (rows.isEmpty) {
                             return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 42),
+                              padding: const EdgeInsets.symmetric(vertical: 32),
                               child: Column(
                                 children: [
                                   const Icon(
@@ -334,8 +409,14 @@ class _RegisterPageState extends State<RegisterPage> {
                                   const SizedBox(height: 12),
                                   Text(
                                     all.isEmpty
-                                        ? 'No voters yet'
-                                        : 'No matching voters',
+                                        ? t(
+                                            'No voters yet',
+                                            'अभी कोई मतदाता नहीं है',
+                                          )
+                                        : t(
+                                            'No matching voters',
+                                            'कोई मतदाता नहीं मिला',
+                                          ),
                                     style: const TextStyle(
                                       fontSize: 19,
                                       fontWeight: FontWeight.w700,
@@ -344,8 +425,14 @@ class _RegisterPageState extends State<RegisterPage> {
                                   const SizedBox(height: 6),
                                   Text(
                                     all.isEmpty
-                                        ? 'Tap Add voter to start your count.'
-                                        : 'Try another name or number.',
+                                        ? t(
+                                            'Tap Add voter to start your count.',
+                                            'गिनती शुरू करने के लिए मतदाता जोड़ें।',
+                                          )
+                                        : t(
+                                            'Try another name or number.',
+                                            'दूसरा नाम या नंबर खोजें।',
+                                          ),
                                     style: const TextStyle(color: muted),
                                   ),
                                 ],
@@ -367,7 +454,7 @@ class _RegisterPageState extends State<RegisterPage> {
                                     children: [
                                       Expanded(
                                         child: Text(
-                                          group.heading(v),
+                                          t.heading(group, v),
                                           style: const TextStyle(
                                             fontWeight: FontWeight.w700,
                                             fontSize: 16,
@@ -376,7 +463,7 @@ class _RegisterPageState extends State<RegisterPage> {
                                       ),
                                       const SizedBox(width: 6),
                                       Text(
-                                        '${counts[key]} ${counts[key] == 1 ? 'voter' : 'voters'}',
+                                        t.voters(counts[key]!),
                                         style: const TextStyle(color: muted),
                                       ),
                                     ],
@@ -399,10 +486,17 @@ class _RegisterPageState extends State<RegisterPage> {
                         Expanded(
                           flex: 2,
                           child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                            ),
                             onPressed: canUse && all.isNotEmpty ? export : null,
                             icon: const Icon(Icons.file_download_outlined),
                             label: Text(
-                              exporting ? 'Saving…' : 'Excel',
+                              exporting
+                                  ? t('Saving…', 'सहेज रहे हैं…')
+                                  : t('Excel', 'एक्सेल'),
                               style: const TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,
@@ -414,9 +508,14 @@ class _RegisterPageState extends State<RegisterPage> {
                         Expanded(
                           flex: 3,
                           child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                            ),
                             onPressed: canUse ? () => edit() : null,
                             icon: const Icon(Icons.add_rounded),
-                            label: const Text('Add voter'),
+                            label: Text(t('Add voter', 'मतदाता जोड़ें')),
                           ),
                         ),
                       ],
@@ -434,11 +533,13 @@ class _RegisterPageState extends State<RegisterPage> {
 
 class _Summary extends StatelessWidget {
   const _Summary({
+    required this.filtered,
     required this.total,
     required this.today,
     required this.houses,
   });
   final int total, today, houses;
+  final bool filtered;
   @override
   Widget build(BuildContext context) => Container(
     clipBehavior: Clip.antiAlias,
@@ -453,9 +554,11 @@ class _Summary extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Total voters',
-              style: TextStyle(
+            Text(
+              filtered
+                  ? context.words('Matching voters', 'चुने हुए मतदाता')
+                  : context.words('Total voters', 'कुल मतदाता'),
+              style: const TextStyle(
                 color: Colors.white,
                 fontSize: 16,
                 fontWeight: FontWeight.w500,
@@ -472,12 +575,12 @@ class _Summary extends StatelessWidget {
               ),
             ),
             Text(
-              '$houses ${houses == 1 ? 'house' : 'houses'}',
+              context.words.houses(houses),
               style: const TextStyle(color: Colors.white, fontSize: 15),
             ),
             const SizedBox(height: 10),
             Text(
-              '+$today added today',
+              context.words('+$today added today', 'आज $today जोड़े गए'),
               style: const TextStyle(
                 color: apricot,
                 fontWeight: FontWeight.bold,
@@ -498,6 +601,7 @@ class _Record extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = voter;
+    final t = context.words;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
@@ -537,7 +641,7 @@ class _Record extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            'Father: ${v[Field.father]}',
+                            '${t("Father", "पिता")}: ${v[Field.father]}',
                             style: const TextStyle(color: muted, fontSize: 15),
                           ),
                         ],
@@ -548,7 +652,7 @@ class _Record extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  'House ${v[Field.house]}  ·  Gali ${v[Field.gali]}  ·  ${v[Field.colony]}',
+                  t.address(v),
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w500,
@@ -556,7 +660,7 @@ class _Record extends StatelessWidget {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  'Bhaag ${v[Field.bhaag]}     Voter no. ${v[Field.voter]}',
+                  '${t("Bhaag", "भाग")} ${v[Field.bhaag]}     ${t.field(Field.voter)} ${v[Field.voter]}',
                   style: const TextStyle(color: muted, fontSize: 14),
                 ),
               ],

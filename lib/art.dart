@@ -1,5 +1,8 @@
 import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
+
+import 'language.dart';
 
 const pine = Color(0xff10564f);
 const dark = Color(0xff163f3b);
@@ -24,13 +27,16 @@ class Brand extends StatelessWidget {
         child: const Icon(Icons.home_work_rounded, color: apricot, size: 24),
       ),
       const SizedBox(width: 10),
-      const Text(
-        'JanGadna',
-        style: TextStyle(
-          fontSize: 23,
-          fontWeight: FontWeight.w800,
-          letterSpacing: -.7,
-          color: dark,
+      Flexible(
+        child: Text(
+          context.words.title,
+          style: const TextStyle(
+            fontSize: 18,
+            height: 1.22,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -.35,
+            color: dark,
+          ),
         ),
       ),
     ],

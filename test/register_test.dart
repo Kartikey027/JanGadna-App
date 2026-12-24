@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:jangadna/backend.dart';
+import 'package:jangadna/language.dart';
+import 'package:jangadna/confirmation.dart';
 import 'package:jangadna/export.dart';
 import 'package:jangadna/main.dart';
 import 'package:jangadna/register.dart';
@@ -70,26 +72,23 @@ void main() {
       DateTime.utc(2026, 1, 2),
     );
   });
-  test(
-    'Excel preserves all seven fields, script, leading zeroes and formula-like text',
-    () {
-      final rows = [
-        sample('सीमा', '2/10', '0001'),
-        sample('=2+2', '02-A', '0002'),
-      ];
-      final book = Excel.decodeBytes(workbook(rows));
-      final sheet = book['Voters'];
-      expect(sheet.maxRows, 3);
-      expect(sheet.maxColumns, 7);
-      for (var i = 0; i < rows.length; i++) {
-        final cells = sheet.rows[i + 1];
-        for (final f in Field.values) {
-          expect(cells[f.index]!.value, isA<TextCellValue>());
-          expect(cells[f.index]!.value.toString(), rows[i][f]);
-        }
+  test('Excel preserves all seven fields, script, leading zeroes and formula-like text', () {
+    final rows = [
+      sample('सीमा', '2/10', '0001'),
+      sample('=2+2', '02-A', '0002'),
+    ];
+    final book = Excel.decodeBytes(workbook(rows));
+    final sheet = book['Voters'];
+    expect(sheet.maxRows, 3);
+    expect(sheet.maxColumns, 7);
+    for (var i = 0; i < rows.length; i++) {
+      final cells = sheet.rows[i + 1];
+      for (final f in Field.values) {
+        expect(cells[f.index]!.value, isA<TextCellValue>());
+        expect(cells[f.index]!.value.toString(), rows[i][f]);
       }
-    },
-  );
+    }
+  });
 
   Future<void> open(WidgetTester t, MemoryStore store) async {
     t.view.physicalSize = const Size(360, 790);
@@ -164,4 +163,122 @@ void main() {
       expect(find.text('01'), findsOneWidget);
     },
   );
+  test('only original signup links for this project are accepted', () {
+    const hash = 'pkce_0123456789abcdef0123456789abcdef0123456789abcdef';
+    const path =
+        '/auth/v1/verify?token=$hash&type=signup&redirect_to=http%3A%2F%2Flocalhost';
+    expect(signupToken('$projectUrl$path'), hash);
+    expect(signupToken('https://example.invalid$path'), isNull);
+    expect(signupToken('$projectUrl$path&type=signup'), isNull);
+    expect(
+      signupToken('$projectUrl$path'.replaceFirst('signup', 'recovery')),
+      isNull,
+    );
+    expect(signupToken('http://localhost:3000/?code=invalid'), isNull);
+    expect(signupToken('https:///test'), isNull);
+  });
+
+  test('Hindi export translates headers and retains entered spellings', () {
+    final v = sample('अंजलि', '2A', '001', colony: 'शान्ति नगर');
+    final sheet = Excel.decodeBytes(workbook([v], hindi: true))['मतदाता'];
+    expect(sheet.rows.first.map((c) => c!.value.toString()), [
+      'नाम',
+      'पिता का नाम',
+      'मकान नं.',
+      'गली नं.',
+      'कॉलोनी का नाम',
+      'भाग नं.',
+      'मतदाता नं.',
+    ]);
+    expect(sheet.rows.last.map((c) => c!.value.toString()), v.fields.values);
+  });
+
+  testWidgets('colony search scopes Galis, totals, prefill and house groups', (
+    t,
+  ) async {
+    final store = MemoryStore()
+      ..rows.addAll([
+        sample('Kavita', '10', '1'),
+        sample('Raman', '10', '2', colony: 'shanti  nagar', gali: '३'),
+        sample('Vijay', '10', '3', gali: '13'),
+        sample('Arun', '10', '4', colony: 'Raj Nagar', gali: '2'),
+      ]);
+    await open(t, store);
+    await t.tap(find.text('All colonies'));
+    await t.pumpAndSettle();
+    final query = find.byKey(const ValueKey('searchArea'));
+    await t.enterText(query, 'SHAnti');
+    await t.pumpAndSettle();
+    expect(find.text('Raj Nagar'), findsNothing);
+    await t.tap(find.text('Shanti Nagar'));
+    await t.pumpAndSettle();
+    expect(find.text('3 of 4'), findsOneWidget);
+    await t.tap(find.text('All Galis'));
+    await t.pumpAndSettle();
+    expect(find.text('Gali 2'), findsNothing);
+    await t.enterText(query, '३');
+    await t.pumpAndSettle();
+    await t.tap(find.text('Gali 3'));
+    await t.pumpAndSettle();
+    expect(find.text('2 of 4'), findsOneWidget);
+    expect(find.text('2 voters'), findsOneWidget);
+    expect(find.text('1 house'), findsOneWidget);
+    expect(find.text('House 10  ·  Gali 3  ·  Shanti Nagar'), findsWidgets);
+    await t.tap(find.text('Excel'));
+    await t.pumpAndSettle();
+    expect(find.text('Matching voters (2)'), findsOneWidget);
+    expect(find.text('All voters (4)'), findsOneWidget);
+    await t.tapAt(const Offset(8, 8));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Add voter'));
+    await t.pumpAndSettle();
+    expect(find.text('Shanti Nagar'), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Clear area'));
+    await t.pumpAndSettle();
+    expect(find.text('4 of 4'), findsOneWidget);
+  });
+
+  testWidgets('switch to Hindi while keeping filters, then edit in Hindi', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(340, 800);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final store = MemoryStore()
+      ..rows.add(sample('कविता', '2', '001', colony: 'शांति नगर'));
+    bool hindi = false;
+    await t.pumpWidget(
+      StatefulBuilder(
+        builder: (context, update) => LanguageChoice(
+          toggle: () => update(() => hindi = !hindi),
+          child: MaterialApp(
+            theme: registerTheme(),
+            supportedLocales: const [Locale('en'), Locale('hi')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            locale: Locale(hindi ? 'hi' : 'en'),
+            home: RegisterPage(store: store, signOut: () async {}),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('All colonies'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('शांति नगर'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('हिन्दी'));
+    await t.pumpAndSettle();
+    expect(find.text('वार्ड 55 मतदाता गणना'), findsOneWidget);
+    expect(find.text('शांति नगर'), findsOneWidget);
+    expect(find.text('सभी गलियाँ'), findsOneWidget);
+    expect(find.text('चुने हुए मतदाता'), findsOneWidget);
+    await t.tap(find.text('कविता'));
+    await t.pumpAndSettle();
+    expect(find.text('बदलाव सहेजें'), findsOneWidget);
+    expect(find.text('पिता का नाम'), findsOneWidget);
+  });
 }

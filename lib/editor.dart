@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'art.dart';
 import 'backend.dart';
+import 'language.dart';
 import 'voter.dart';
 
 class Editor extends StatefulWidget {
@@ -10,10 +11,13 @@ class Editor extends StatefulWidget {
     super.key,
     required this.store,
     this.existing,
+    this.colony,
+    this.gali,
     required this.onChange,
   });
   final RegisterStore store;
   final Voter? existing;
+  final String? colony, gali;
   final void Function(String id, Voter? saved) onChange;
   @override
   State<Editor> createState() => _EditorState();
@@ -24,7 +28,15 @@ class _EditorState extends State<Editor> {
   final first = FocusNode();
   late final inputs = {
     for (final f in Field.values)
-      f: TextEditingController(text: widget.existing?[f]),
+      f: TextEditingController(
+        text:
+            widget.existing?[f] ??
+            switch (f) {
+              Field.colony => widget.colony,
+              Field.gali => widget.gali,
+              _ => null,
+            },
+      ),
   };
   bool busy = false;
   String? message;
@@ -41,6 +53,7 @@ class _EditorState extends State<Editor> {
 
   Future<void> save({bool another = false, bool remove = false}) async {
     if (busy || (!remove && !form.currentState!.validate())) return;
+    final t = context.words;
     FocusScope.of(context).unfocus();
     setState(() {
       busy = true;
@@ -62,10 +75,10 @@ class _EditorState extends State<Editor> {
         Navigator.pop(
           context,
           remove
-              ? 'Voter removed'
+              ? t('Voter removed', 'मतदाता हटा दिया गया')
               : editing
-              ? 'Changes saved'
-              : 'Voter added',
+              ? t('Changes saved', 'बदलाव सहेजे गए')
+              : t('Voter added', 'मतदाता जोड़ा गया'),
         );
       } else {
         for (final f in [Field.name, Field.father, Field.voter]) {
@@ -74,40 +87,60 @@ class _EditorState extends State<Editor> {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
-            const SnackBar(
-              content: Text('Saved. Enter the next voter at this address.'),
+            SnackBar(
+              content: Text(
+                t(
+                  'Saved. Enter the next voter at this address.',
+                  'सहेज लिया। इसी मकान के अगले मतदाता का विवरण भरें।',
+                ),
+              ),
             ),
           );
         first.requestFocus();
       }
     } on PostgrestException catch (e) {
       message = e.code == '23505'
-          ? 'This voter number already exists in this Bhaag. Check both numbers.'
-          : 'Could not save. Refresh the register and check your access.';
+          ? t(
+              'This voter number already exists in this Bhaag. Check both numbers.',
+              'इस भाग में यह मतदाता नंबर पहले से है। दोनों नंबर जाँचें।',
+            )
+          : t(
+              'Could not save. Refresh the register and check your access.',
+              'सहेज नहीं सके। सूची रीफ़्रेश करें और अपनी अनुमति जाँचें।',
+            );
     } catch (_) {
-      message =
-          'Could not confirm the change. Check your connection and try again.';
+      message = t(
+        'Could not confirm the change. Check your connection and try again.',
+        'बदलाव की पुष्टि नहीं हुई। इंटरनेट जाँचकर फिर कोशिश करें।',
+      );
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
   Future<void> confirmDelete() async {
+    final t = context.words;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Remove voter?'),
+        title: Text(t('Remove voter?', 'मतदाता हटाएँ?')),
         content: Text(
-          'Remove ${widget.existing![Field.name]} from the shared register? This cannot be undone.',
+          t(
+            'Remove ${widget.existing![Field.name]} from the shared register? This cannot be undone.',
+            'क्या साझा सूची से ${widget.existing![Field.name]} को हटा दें? यह बदलाव वापस नहीं लिया जा सकेगा।',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: Text(t('Cancel', 'रद्द करें')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Remove', style: TextStyle(color: Colors.red)),
+            child: Text(
+              t('Remove', 'हटाएँ'),
+              style: const TextStyle(color: Colors.red),
+            ),
           ),
         ],
       ),
@@ -128,8 +161,13 @@ class _EditorState extends State<Editor> {
     textInputAction: f == Field.voter
         ? TextInputAction.done
         : TextInputAction.next,
-    decoration: InputDecoration(labelText: f.label, counterText: ''),
-    validator: (s) => s == null || s.trim().isEmpty ? 'Required' : null,
+    decoration: InputDecoration(
+      labelText: context.words.field(f),
+      counterText: '',
+    ),
+    validator: (s) => s == null || s.trim().isEmpty
+        ? context.words('Required', 'ज़रूरी है')
+        : null,
   );
 
   Widget pair(Field a, Field b) => Row(
@@ -142,85 +180,95 @@ class _EditorState extends State<Editor> {
   );
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !busy,
-    child: Scaffold(
-      appBar: AppBar(
-        title: Text(editing ? 'Edit voter' : 'Add voter'),
-        actions: [
-          if (editing)
-            IconButton(
-              onPressed: busy ? null : confirmDelete,
-              icon: const Icon(Icons.delete_outline),
-              tooltip: 'Remove voter',
-            ),
-        ],
-      ),
-      body: SafeArea(
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 10, 20, 32),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 550),
-              child: Form(
-                key: form,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const SectionLabel('Personal details'),
-                    input(Field.name),
-                    const SizedBox(height: 16),
-                    input(Field.father),
-                    const SizedBox(height: 14),
-                    const SectionLabel('Address'),
-                    pair(Field.house, Field.gali),
-                    const SizedBox(height: 16),
-                    input(Field.colony),
-                    const SizedBox(height: 14),
-                    const SectionLabel('Voter details'),
-                    pair(Field.bhaag, Field.voter),
-                    if (message != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: Text(
-                          message!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
+  Widget build(BuildContext context) {
+    final t = context.words;
+    return PopScope(
+      canPop: !busy,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(
+            editing
+                ? t('Edit voter', 'विवरण बदलें')
+                : t('Add voter', 'मतदाता जोड़ें'),
+          ),
+          actions: [
+            if (editing)
+              IconButton(
+                onPressed: busy ? null : confirmDelete,
+                icon: const Icon(Icons.delete_outline),
+                tooltip: t('Remove voter', 'मतदाता हटाएँ'),
+              ),
+          ],
+        ),
+        body: SafeArea(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 32),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 550),
+                child: Form(
+                  key: form,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SectionLabel(t('Personal details', 'व्यक्तिगत जानकारी')),
+                      input(Field.name),
+                      const SizedBox(height: 16),
+                      input(Field.father),
+                      const SizedBox(height: 14),
+                      SectionLabel(t('Address', 'पता')),
+                      pair(Field.house, Field.gali),
+                      const SizedBox(height: 16),
+                      input(Field.colony),
+                      const SizedBox(height: 14),
+                      SectionLabel(t('Voter details', 'मतदाता की जानकारी')),
+                      pair(Field.bhaag, Field.voter),
+                      if (message != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text(
+                            message!,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
                           ),
                         ),
-                      ),
-                    const SizedBox(height: 24),
-                    FilledButton.icon(
-                      onPressed: busy ? null : () => save(),
-                      icon: const Icon(Icons.check_rounded),
-                      label: Text(
-                        busy
-                            ? 'Saving…'
-                            : editing
-                            ? 'Save changes'
-                            : 'Save voter',
-                      ),
-                    ),
-                    if (!editing) ...[
-                      const SizedBox(height: 10),
-                      OutlinedButton(
-                        onPressed: busy ? null : () => save(another: true),
-                        child: const Text(
-                          'Save & add at same house',
-                          style: TextStyle(fontSize: 16),
+                      const SizedBox(height: 24),
+                      FilledButton.icon(
+                        onPressed: busy ? null : () => save(),
+                        icon: const Icon(Icons.check_rounded),
+                        label: Text(
+                          busy
+                              ? t('Saving…', 'सहेज रहे हैं…')
+                              : editing
+                              ? t('Save changes', 'बदलाव सहेजें')
+                              : t('Save voter', 'मतदाता सहेजें'),
                         ),
                       ),
+                      if (!editing) ...[
+                        const SizedBox(height: 10),
+                        OutlinedButton(
+                          onPressed: busy ? null : () => save(another: true),
+                          child: Text(
+                            t(
+                              'Save & add at same house',
+                              'सहेजें और इसी मकान में अगला जोड़ें',
+                            ),
+                            style: const TextStyle(fontSize: 16),
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class SectionLabel extends StatelessWidget {

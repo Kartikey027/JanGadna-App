@@ -4,23 +4,25 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'art.dart';
 import 'backend.dart';
 import 'register.dart';
+import 'language.dart';
+import 'confirmation.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await connect();
-  runApp(const JanGadna());
+  runApp(WardApp(hindi: await LanguageChoice.read()));
 }
 
 ThemeData registerTheme() {
-  final scheme = ColorScheme.fromSeed(
-    seedColor: pine,
-  ).copyWith(primary: pine, surface: Colors.white, onSurface: dark);
+  final scheme = ColorScheme.fromSeed(seedColor: pine)
+      .copyWith(primary: pine, surface: Colors.white, onSurface: dark);
   final border = OutlineInputBorder(
     borderRadius: BorderRadius.circular(14),
     borderSide: const BorderSide(color: Color(0xffd6e1dc)),
   );
   return ThemeData(
     colorScheme: scheme,
+    fontFamilyFallback: const ['NotoDevanagari'],
     scaffoldBackgroundColor: paper,
     appBarTheme: const AppBarThemeData(
       backgroundColor: paper,
@@ -54,18 +56,35 @@ ThemeData registerTheme() {
   );
 }
 
-class JanGadna extends StatelessWidget {
-  const JanGadna({super.key});
+class WardApp extends StatefulWidget {
+  const WardApp({required this.hindi, super.key});
+  final bool hindi;
   @override
-  Widget build(BuildContext context) {
-    final db = Supabase.instance.client;
-    return StreamBuilder<AuthState>(
+  State<WardApp> createState() => _WardAppState();
+}
+
+class _WardAppState extends State<WardApp> {
+  late bool hindi = widget.hindi;
+  final db = Supabase.instance.client;
+
+  void toggle() {
+    setState(() => hindi = !hindi);
+    LanguageChoice.save(hindi);
+  }
+
+  @override
+  Widget build(BuildContext context) => LanguageChoice(
+    toggle: toggle,
+    child: StreamBuilder<AuthState>(
       stream: db.auth.onAuthStateChange,
       builder: (context, state) {
         final user = db.auth.currentUser;
         return MaterialApp(
           key: ValueKey(user?.id),
-          title: 'JanGadna',
+          title: Words(hindi).title,
+          locale: Locale(hindi ? 'hi' : 'en'),
+          supportedLocales: const [Locale('en'), Locale('hi')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           debugShowCheckedModeBanner: false,
           theme: registerTheme(),
           home: user == null
@@ -76,9 +95,11 @@ class JanGadna extends StatelessWidget {
                 ),
         );
       },
-    );
-  }
+    ),
+  );
 }
+
+enum _Mode { signIn, setup, verify }
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -87,193 +108,301 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  final email = TextEditingController(), password = TextEditingController();
-  bool busy = false, hidden = true, setup = false;
-  String? error, info;
+  final email = TextEditingController(),
+      password = TextEditingController(),
+      confirmation = TextEditingController();
+  bool busy = false, hidden = true;
+  _Mode mode = _Mode.signIn;
+  (String, String)? error;
   @override
   void dispose() {
     email.dispose();
     password.dispose();
+    confirmation.dispose();
     super.dispose();
+  }
+
+  void change(_Mode value) {
+    setState(() {
+      mode = value;
+      password.clear();
+      confirmation.clear();
+      hidden = true;
+      error = null;
+    });
   }
 
   Future<void> submit() async {
     if (busy) return;
     setState(() {
       busy = true;
-      error = info = null;
+      error = null;
     });
     try {
-      if (!email.text.contains('@') || password.text.isEmpty) {
-        error = 'Enter your email and password.';
+      final address = email.text.trim();
+      if (!address.contains('@')) {
+        error = ('Enter your email address.', 'अपना ईमेल पता लिखें।');
         return;
       }
       final auth = Supabase.instance.client.auth;
-      if (setup) {
-        if (password.text.length < 10) {
-          error = 'Choose a password with at least 10 characters.';
-          return;
-        }
-        await auth.signUp(email: email.text.trim(), password: password.text);
-        info =
-            'Open the confirmation link in your email, then return here and sign in.';
-        setup = false;
-      } else {
-        await auth.signInWithPassword(
-          email: email.text.trim(),
-          password: password.text,
-        );
+      switch (mode) {
+        case _Mode.setup:
+          if (password.text.length < 10) {
+            error = (
+              'Use at least 10 characters for your password.',
+              'कम से कम 10 अक्षरों का पासवर्ड रखें।',
+            );
+            return;
+          }
+          final result = await auth.signUp(
+            email: address,
+            password: password.text,
+          );
+          if (mounted && result.session == null) change(_Mode.verify);
+        case _Mode.verify:
+          final token = confirmation.text;
+          confirmation.clear();
+          await confirmSignup(auth, address, token);
+        case _Mode.signIn:
+          if (password.text.isEmpty) {
+            error = ('Enter your password.', 'अपना पासवर्ड लिखें।');
+            return;
+          }
+          await auth.signInWithPassword(
+            email: address,
+            password: password.text,
+          );
       }
+    } on FormatException {
+      error = (
+        'Copy the original confirmation link from your email, or enter the code.',
+        'ईमेल से मूल पुष्टि लिंक कॉपी करें या कोड लिखें।',
+      );
     } on AuthException catch (e) {
-      error = switch (e.code) {
-        'invalid_credentials' =>
-          'Check your email and password. New here? Set up your login below.',
-        'email_not_confirmed' => 'Confirm your email first, then sign in.',
-        _ =>
-          setup
-              ? 'Could not send confirmation. Ask the project owner to create your login in Supabase Authentication.'
-              : 'Sign-in failed. Check your details and try again.',
+      if (!mounted) return;
+      if (e.code == 'email_not_confirmed') {
+        change(_Mode.verify);
+        return;
+      }
+      error = switch (mode) {
+        _Mode.signIn => (
+          'Check your email and password and try again.',
+          'ईमेल और पासवर्ड जाँचकर फिर कोशिश करें।',
+        ),
+        _Mode.setup => (
+          'Could not send confirmation. Ask the project owner to check your account.',
+          'पुष्टि ईमेल नहीं भेज सके। व्यवस्थापक से खाता जाँचने को कहें।',
+        ),
+        _Mode.verify => (
+          'Link or code expired or already used. If you opened the link, try signing in.',
+          'लिंक या कोड पुराना है या इस्तेमाल हो चुका है। अगर आपने लिंक खोला है तो लॉग इन करें।',
+        ),
       };
     } catch (_) {
-      error = 'Check your connection and try again.';
+      error = (
+        'Check your connection and try again.',
+        'इंटरनेट कनेक्शन जाँचकर फिर कोशिश करें।',
+      );
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(22),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Brand(),
-                const SizedBox(height: 26),
-                Container(
-                  decoration: BoxDecoration(
-                    color: pine,
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: const CustomPaint(
-                    painter: Streetscape(),
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(20, 30, 0, 32),
-                      child: Text(
-                        'Voter\nregister',
-                        style: TextStyle(
-                          fontSize: 30,
-                          height: 1.12,
-                          letterSpacing: -.7,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 28),
-                Text(
-                  setup ? 'Set up your login' : 'Sign in',
-                  style: const TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Use an approved email for this neighbourhood.',
-                  style: TextStyle(color: muted, fontSize: 15),
-                ),
-                const SizedBox(height: 22),
-                AutofillGroup(
-                  child: Column(
+  Widget build(BuildContext context) {
+    final t = context.words;
+    final verifying = mode == _Mode.verify, setup = mode == _Mode.setup;
+    final signIn = t('Sign in', 'लॉग इन करें');
+    final verify = t('Confirm email', 'ईमेल की पुष्टि करें');
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(22),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Row(
                     children: [
-                      TextField(
-                        controller: email,
-                        autofillHints: const [AutofillHints.email],
-                        keyboardType: TextInputType.emailAddress,
-                        textInputAction: TextInputAction.next,
-                        autocorrect: false,
-                        decoration: const InputDecoration(
-                          labelText: 'Email',
-                          prefixIcon: Icon(Icons.mail_outline_rounded),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      TextField(
-                        controller: password,
-                        autofillHints: [
-                          setup
-                              ? AutofillHints.newPassword
-                              : AutofillHints.password,
-                        ],
-                        obscureText: hidden,
-                        autocorrect: false,
-                        onSubmitted: (_) => submit(),
-                        decoration: InputDecoration(
-                          labelText: setup ? 'New password' : 'Password',
-                          prefixIcon: const Icon(Icons.lock_outline_rounded),
-                          suffixIcon: IconButton(
-                            tooltip: hidden ? 'Show password' : 'Hide password',
-                            onPressed: () => setState(() => hidden = !hidden),
-                            icon: Icon(
-                              hidden
-                                  ? Icons.visibility_outlined
-                                  : Icons.visibility_off_outlined,
-                            ),
+                      Expanded(child: Brand()),
+                      LanguageButton(),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: pine,
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: CustomPaint(
+                      painter: const Streetscape(),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 30, 0, 32),
+                        child: Text(
+                          t('Voter\nregister', 'मतदाता\nसूची'),
+                          style: const TextStyle(
+                            fontSize: 30,
+                            height: 1.22,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
                           ),
                         ),
                       ),
-                    ],
-                  ),
-                ),
-                if (error != null || info != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 14),
-                    child: Text(
-                      error ?? info!,
-                      style: TextStyle(
-                        color: error != null
-                            ? Theme.of(context).colorScheme.error
-                            : pine,
-                      ),
                     ),
                   ),
-                const SizedBox(height: 22),
-                FilledButton(
-                  onPressed: busy ? null : submit,
-                  child: Text(
-                    busy
-                        ? 'Please wait…'
+                  const SizedBox(height: 24),
+                  Text(
+                    verifying
+                        ? verify
                         : setup
-                        ? 'Send confirmation'
-                        : 'Sign in',
+                        ? t('Set up your login', 'नया खाता बनाएँ')
+                        : signIn,
+                    style: const TextStyle(
+                      fontSize: 25,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 6),
-                TextButton(
-                  onPressed: busy
-                      ? null
-                      : () => setState(() {
-                          setup = !setup;
-                          info = error = null;
-                          password.clear();
-                        }),
-                  child: Text(
-                    setup ? 'Back to sign in' : 'First time? Set up login',
+                  const SizedBox(height: 6),
+                  Text(
+                    verifying
+                        ? t(
+                            'Copy the confirmation link from your email and paste it here. If you already opened it, even if localhost appeared, go back and sign in.',
+                            'ईमेल से पुष्टि का लिंक कॉपी करके यहाँ पेस्ट करें। अगर लिंक पहले ही खोल लिया है और localhost दिखा है, तो वापस जाकर लॉग इन करें।',
+                          )
+                        : t(
+                            'Use an approved email for Ward 55.',
+                            'वार्ड 55 के लिए स्वीकृत ईमेल का उपयोग करें।',
+                          ),
+                    style: const TextStyle(color: muted, fontSize: 15),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 22),
+                  AutofillGroup(
+                    child: Column(
+                      children: [
+                        TextField(
+                          controller: email,
+                          autofillHints: const [AutofillHints.email],
+                          keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
+                          autocorrect: false,
+                          enabled: !busy,
+                          decoration: InputDecoration(
+                            labelText: t('Email', 'ईमेल'),
+                            prefixIcon: const Icon(Icons.mail_outline_rounded),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        if (verifying)
+                          TextField(
+                            key: const ValueKey('confirmation'),
+                            controller: confirmation,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            obscureText: true,
+                            enabled: !busy,
+                            decoration: InputDecoration(
+                              labelText: t(
+                                'Confirmation link or code',
+                                'पुष्टि लिंक या कोड',
+                              ),
+                              prefixIcon: const Icon(Icons.link),
+                            ),
+                            onSubmitted: (_) => submit(),
+                          )
+                        else
+                          TextField(
+                            controller: password,
+                            autofillHints: [
+                              setup
+                                  ? AutofillHints.newPassword
+                                  : AutofillHints.password,
+                            ],
+                            obscureText: hidden,
+                            enabled: !busy,
+                            autocorrect: false,
+                            onSubmitted: (_) => submit(),
+                            decoration: InputDecoration(
+                              labelText: setup
+                                  ? t('New password', 'नया पासवर्ड')
+                                  : t('Password', 'पासवर्ड'),
+                              prefixIcon: const Icon(
+                                Icons.lock_outline_rounded,
+                              ),
+                              suffixIcon: IconButton(
+                                tooltip: hidden
+                                    ? t('Show password', 'पासवर्ड दिखाएँ')
+                                    : t('Hide password', 'पासवर्ड छिपाएँ'),
+                                onPressed: () =>
+                                    setState(() => hidden = !hidden),
+                                icon: Icon(
+                                  hidden
+                                      ? Icons.visibility_outlined
+                                      : Icons.visibility_off_outlined,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (error case final problem?)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 14),
+                      child: Text(
+                        t(problem.$1, problem.$2),
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 22),
+                  FilledButton(
+                    onPressed: busy ? null : submit,
+                    child: Text(
+                      busy
+                          ? t('Please wait…', 'कृपया प्रतीक्षा करें…')
+                          : verifying
+                          ? verify
+                          : setup
+                          ? t('Send confirmation', 'पुष्टि ईमेल भेजें')
+                          : signIn,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed: busy
+                        ? null
+                        : () => change(
+                            mode == _Mode.signIn ? _Mode.setup : _Mode.signIn,
+                          ),
+                    child: Text(
+                      mode == _Mode.signIn
+                          ? t(
+                              'First time? Set up login',
+                              'पहली बार आए हैं? खाता बनाएँ',
+                            )
+                          : t('Back to sign in', 'लॉग इन पर वापस जाएँ'),
+                    ),
+                  ),
+                  if (mode == _Mode.setup)
+                    TextButton(
+                      onPressed: busy ? null : () => change(_Mode.verify),
+                      child: Text(
+                        t(
+                          'Already have a confirmation link?',
+                          'पुष्टि का लिंक मिल चुका है?',
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

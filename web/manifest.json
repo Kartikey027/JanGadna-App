@@ -1,6 +1,6 @@
 {
-    "name": "JanGadna",
-    "short_name": "JanGadna",
+    "name": "Ward 55 Vote Counter",
+    "short_name": "Ward 55 Vote Counter",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#10564F",

@@ -2,13 +2,15 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'voter.dart';
 
+const projectUrl = String.fromEnvironment(
+  'SUPABASE_URL',
+  defaultValue: 'https://njwgqytnitmawoyzctrz.supabase.co',
+);
+
 // Public client configuration. Access is restricted by Postgres RLS.
 Future<void> connect() async {
   await Supabase.initialize(
-    url: const String.fromEnvironment(
-      'SUPABASE_URL',
-      defaultValue: 'https://njwgqytnitmawoyzctrz.supabase.co',
-    ),
+    url: projectUrl,
     publishableKey: const String.fromEnvironment(
       'SUPABASE_PUBLISHABLE_KEY',
       defaultValue: 'sb_publishable_KL3Y0872J7bFukhRXWcyFA_5Z-ivX6e',
