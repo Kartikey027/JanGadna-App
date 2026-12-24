@@ -276,6 +276,12 @@ void main() {
     expect(find.text('शांति नगर'), findsOneWidget);
     expect(find.text('सभी गलियाँ'), findsOneWidget);
     expect(find.text('चुने हुए मतदाता'), findsOneWidget);
+    expect(
+      DefaultTextStyle.of(t.element(find.text('मतदाता जोड़ें')))
+          .style
+          .fontFamilyFallback,
+      contains('NotoDevanagari'),
+    );
     await t.tap(find.text('कविता'));
     await t.pumpAndSettle();
     expect(find.text('बदलाव सहेजें'), findsOneWidget);
