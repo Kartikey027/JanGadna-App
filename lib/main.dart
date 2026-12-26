@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'art.dart';
 import 'backend.dart';
+import 'offline.dart';
 import 'register.dart';
 import 'language.dart';
 import 'confirmation.dart';
@@ -70,6 +71,8 @@ class WardApp extends StatefulWidget {
 class _WardAppState extends State<WardApp> {
   late bool hindi = widget.hindi;
   final db = Supabase.instance.client;
+  OfflineRegister? store;
+  String? account;
 
   void toggle() {
     setState(() => hindi = !hindi);
@@ -83,6 +86,12 @@ class _WardAppState extends State<WardApp> {
       stream: db.auth.onAuthStateChange,
       builder: (context, state) {
         final user = db.auth.currentUser;
+        if (account != user?.id) {
+          account = user?.id;
+          store = user == null
+              ? null
+              : OfflineRegister(CloudRegister(db), DeviceSnapshot(user.id));
+        }
         return MaterialApp(
           key: ValueKey(user?.id),
           title: Words(hindi).title,
@@ -94,7 +103,7 @@ class _WardAppState extends State<WardApp> {
           home: user == null
               ? const LoginPage()
               : RegisterPage(
-                  store: CloudRegister(db),
+                  store: store!,
                   signOut: () => db.auth.signOut(scope: SignOutScope.local),
                 ),
         );

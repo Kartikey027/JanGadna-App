@@ -1,6 +1,6 @@
 # Ward 55 Vote Counter
 
-A small Flutter register for one neighbourhood, with Android and web clients and a shared Supabase database. One row represents one listed voter. The count does not establish turnout or record how anyone voted.
+A small Flutter register for one neighbourhood, with Android and web clients and a shared Supabase database. One row represents one person. The count does not establish turnout or record how anyone voted.
 
 ## Start using the register
 
@@ -8,16 +8,16 @@ Tap **हिन्दी** or **English** above the sign-in form or register. Ea
 
 1. Choose **First time? Set up login** with an approved email and a private password. Copy the original confirmation link from the email and paste it on **Confirm email**, or enter a verification code if your email contains one. Never send that link or code to another person. If the link has already opened a localhost page, return to the app and try signing in. A successful email verification happens before the browser redirect.
 2. If Supabase's default mailer cannot deliver a confirmation, the project owner can use **Authentication → Users → Add user → Create new user**. After verifying the address belongs to the member, enable **Auto Confirm User** and have that person set a private password. Keep email confirmation enabled for self-service signup. Supabase’s default email provider [limits who can receive messages](https://supabase.com/docs/guides/auth/auth-smtp).
-3. Tap **Add voter**. Enter the name, father’s name, house number, Gali number, colony, Bhaag number and voter number. Use **Save & add at same house** to retain the address and Bhaag. A Bhaag and voter number pair must be unique across the register. Use a consistent format for leading zeros.
+3. Tap **Add voter**. Enter the name, father’s or husband’s name, house number, Gali number, colony and 10-digit mobile number. Choose **With voter ID** for Bhaag and voter numbers or **Without voter ID** for a 12-digit Aadhaar number. Use **Save & add at same house** to retain the address and Bhaag. A Bhaag and voter number pair must be unique across the register. Use a consistent format for leading zeros.
 4. **Newest** groups entries by date added in India. **House**, **Gali**, and **Colony** show group totals. Houses with the same number on different streets or in different colonies count separately. Tap an entry to correct it or remove it after confirmation.
-5. Tap **All colonies**, search for a colony and select it to group the list by Gali. Tap **All Galis** to search the streets in this colony and select one to group its entries by house. Use the × beside the selectors to return to the full register. The summary shows matching voters, houses and today’s additions. Adding a voter prefills the selected area. Search across all seven fields. Pull down or tap refresh for changes from the other device. Opening the app again also refreshes it. The register requires internet access.
-6. **Excel** exports a seven-column .xlsx workbook in the selected order and language. If a filter or search is active, choose the matching voters or the full register. Keep the downloaded file private. It contains personal data and is outside the app’s access controls.
+5. Tap **All colonies**, search for a colony and select it to group the list by Gali. Tap **All Galis** to search the streets in this colony and select one to group its entries by house. Use the × beside the selectors to return to the full register. The summary shows matching voters, houses and today’s additions. Adding a voter prefills the selected area. Search within the selected section. Pull down or tap refresh for changes from the other device. Opening the app again also refreshes it. After the first online load, Android saves changes locally and retries sync when the register opens, resumes or stays open for 30 seconds. Keep the web page loaded when offline. Wait for pending changes to clear before clearing storage or uninstalling.
+6. **Excel** exports a ten-column .xlsx workbook in the selected order and language. If a filter or search is active, choose the matching voters or the full register. Aadhaar is masked in the list and workbook. Full numbers are stored in Supabase and the encrypted local cache. Collect them only with permission and proper authorization. Keep the downloaded file private. It contains personal data and is outside the app’s access controls.
 
 ## हिन्दी में उपयोग करें
 
 - ऊपर **हिन्दी** दबाएँ। **सभी कॉलोनियाँ** में नाम खोजकर कॉलोनी चुनें। अब हर गली की अलग गिनती दिखेगी।
 - **सभी गलियाँ** में गली नंबर चुनें। अब हर मकान के मतदाता एक साथ दिखेंगे। पूरी सूची पर लौटने के लिए × दबाएँ।
-- **मतदाता जोड़ें** से नाम, पिता का नाम, मकान, गली, कॉलोनी, भाग और मतदाता नंबर भरें। **एक्सेल** से पूरी सूची या चुने हुए मतदाताओं की फ़ाइल सहेजें।
+- **मतदाता जोड़ें** से नाम, पिता/पति का नाम, मकान, गली, कॉलोनी और मोबाइल नंबर भरें। वोटर आईडी है तो भाग और मतदाता नंबर भरें। नहीं है तो आधार नंबर भरें। **एक्सेल** से पूरी सूची या चुने हुए मतदाताओं की फ़ाइल सहेजें।
 
 ## Run from source
 

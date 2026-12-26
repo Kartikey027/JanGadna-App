@@ -2,12 +2,14 @@ import 'package:collection/collection.dart';
 
 enum Field {
   name('name', 'Name'),
-  father('father_name', "Father’s name"),
+  father('father_name', "Father / husband’s name"),
   house('house_no', 'House no.'),
   gali('gali_no', 'Gali no.'),
   colony('colony_name', 'Colony name'),
   bhaag('bhaag_no', 'Bhaag no.'),
-  voter('voter_no', 'Voter no.');
+  voter('voter_no', 'Voter no.'),
+  mobile('mobile', 'Mobile number'),
+  aadhaar('aadhaar', 'Aadhaar number');
 
   const Field(this.key, this.label);
   final String key, label;
@@ -20,18 +22,22 @@ enum Field {
 class Voter {
   Voter(this.id, Map<Field, String> data, {this.createdAt})
     : fields = Map.unmodifiable({
-        for (final f in Field.values) f: data[f]!.trim(),
+        for (final f in Field.values) f: (data[f] ?? '').trim(),
       });
   factory Voter.fromJson(Map<String, dynamic> row) => Voter(row['id'], {
-    for (final f in Field.values) f: row[f.key] as String,
+    for (final f in Field.values) f: (row[f.key] as String?) ?? '',
   }, createdAt: DateTime.parse(row["created_at"]));
 
   final String? id;
   final DateTime? createdAt;
   final Map<Field, String> fields;
   String operator [](Field field) => fields[field]!;
-  Map<String, String> toJson() => {
-    for (final f in Field.values) f.key: this[f],
+  bool get hasId => this[Field.aadhaar].isEmpty;
+  String get masked =>
+      hasId ? '' : 'XXXX XXXX ${this[Field.aadhaar].substring(8)}';
+  Map<String, dynamic> toJson() => {
+    'has_voter_id': hasId,
+    for (final f in Field.values) f.key: this[f].isEmpty ? null : this[f],
   };
   late final _normalized = fields.map((f, s) => MapEntry(f, searchKey(s)));
   String normalized(Field f) => _normalized[f]!;

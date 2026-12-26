@@ -11,12 +11,14 @@ class Editor extends StatefulWidget {
     super.key,
     required this.store,
     this.existing,
+    this.hasId = true,
     this.colony,
     this.gali,
     required this.onChange,
   });
   final RegisterStore store;
   final Voter? existing;
+  final bool hasId;
   final String? colony, gali;
   final void Function(String id, Voter? saved) onChange;
   @override
@@ -38,7 +40,8 @@ class _EditorState extends State<Editor> {
             },
       ),
   };
-  bool busy = false;
+  late bool hasId = widget.existing?.hasId ?? widget.hasId;
+  bool busy = false, showNumber = false;
   String? message;
   bool get editing => widget.existing != null;
 
@@ -66,7 +69,17 @@ class _EditorState extends State<Editor> {
         widget.onChange(id, null);
       } else {
         final saved = await widget.store.save(
-          Voter(widget.existing?.id, inputs.map((f, c) => MapEntry(f, c.text))),
+          Voter(widget.existing?.id, {
+            for (final f in Field.values)
+              if (visible(f))
+                f: switch (f) {
+                  Field.mobile ||
+                  Field.aadhaar ||
+                  Field.bhaag ||
+                  Field.voter => digits(inputs[f]!.text),
+                  _ => inputs[f]!.text,
+                },
+          }),
         );
         widget.onChange(saved.id!, saved);
       }
@@ -81,7 +94,13 @@ class _EditorState extends State<Editor> {
               : t('Voter added', 'मतदाता जोड़ा गया'),
         );
       } else {
-        for (final f in [Field.name, Field.father, Field.voter]) {
+        for (final f in [
+          Field.name,
+          Field.father,
+          Field.voter,
+          Field.mobile,
+          Field.aadhaar,
+        ]) {
           inputs[f]!.clear();
         }
         ScaffoldMessenger.of(context)
@@ -101,8 +120,8 @@ class _EditorState extends State<Editor> {
     } on PostgrestException catch (e) {
       message = e.code == '23505'
           ? t(
-              'This voter number already exists in this Bhaag. Check both numbers.',
-              'इस भाग में यह मतदाता नंबर पहले से है। दोनों नंबर जाँचें।',
+              'This voter or Aadhaar number is already listed.',
+              'यह मतदाता या आधार नंबर पहले से सूची में है।',
             )
           : t(
               'Could not save. Refresh the register and check your access.',
@@ -148,9 +167,24 @@ class _EditorState extends State<Editor> {
     if (ok == true && mounted) await save(remove: true);
   }
 
+  String digits(String value) => value.trim().replaceAllMapped(
+    RegExp('[०-९]'),
+    (m) => (m[0]!.codeUnitAt(0) - 0x966).toString(),
+  );
+  bool visible(Field f) => switch (f) {
+    Field.voter || Field.bhaag => hasId,
+    Field.aadhaar => !hasId,
+    _ => true,
+  };
   Widget input(Field f) => TextFormField(
     key: ValueKey(f),
     controller: inputs[f],
+    keyboardType: f == Field.mobile || f == Field.aadhaar
+        ? TextInputType.number
+        : null,
+    enableSuggestions: false,
+    obscureText: f == Field.aadhaar && !showNumber,
+
     focusNode: f == Field.name ? first : null,
     textCapitalization: f.limit > 40
         ? TextCapitalization.words
@@ -158,16 +192,38 @@ class _EditorState extends State<Editor> {
     maxLength: f.limit,
     enabled: !busy,
     autocorrect: false,
-    textInputAction: f == Field.voter
+    textInputAction: f == Field.voter || f == Field.aadhaar
         ? TextInputAction.done
         : TextInputAction.next,
     decoration: InputDecoration(
       labelText: context.words.field(f),
       counterText: '',
+      suffixIcon: f == Field.aadhaar
+          ? IconButton(
+              tooltip: context.words(
+                'Show or hide Aadhaar',
+                'आधार दिखाएँ या छिपाएँ',
+              ),
+              onPressed: () => setState(() => showNumber = !showNumber),
+              icon: Icon(showNumber ? Icons.visibility_off : Icons.visibility),
+            )
+          : null,
     ),
-    validator: (s) => s == null || s.trim().isEmpty
-        ? context.words('Required', 'ज़रूरी है')
-        : null,
+    validator: (value) {
+      final t = context.words;
+      final number = digits(value ?? '');
+      if (number.isEmpty) return t('Required', 'ज़रूरी है');
+      if (f == Field.mobile && !RegExp(r'^[0-9]{10}$').hasMatch(number)) {
+        return t('Enter 10 digits', '10 अंक लिखें');
+      }
+      if (f == Field.aadhaar && !RegExp(r'^[2-9][0-9]{11}$').hasMatch(number)) {
+        return t(
+          'Enter a 12-digit Aadhaar number',
+          '12 अंकों का आधार नंबर लिखें',
+        );
+      }
+      return null;
+    },
   );
 
   Widget pair(Field a, Field b) => Row(
@@ -216,6 +272,8 @@ class _EditorState extends State<Editor> {
                       input(Field.name),
                       const SizedBox(height: 16),
                       input(Field.father),
+                      const SizedBox(height: 16),
+                      input(Field.mobile),
                       const SizedBox(height: 14),
                       SectionLabel(t('Address', 'पता')),
                       pair(Field.house, Field.gali),
@@ -223,7 +281,22 @@ class _EditorState extends State<Editor> {
                       input(Field.colony),
                       const SizedBox(height: 14),
                       SectionLabel(t('Voter details', 'मतदाता की जानकारी')),
-                      pair(Field.bhaag, Field.voter),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(t('Has voter ID', 'मतदाता पहचान पत्र है')),
+                        value: hasId,
+                        onChanged: busy
+                            ? null
+                            : (v) => setState(() {
+                                hasId = v;
+                                showNumber = false;
+                              }),
+                      ),
+                      const SizedBox(height: 8),
+                      if (hasId)
+                        pair(Field.bhaag, Field.voter)
+                      else
+                        input(Field.aadhaar),
                       if (message != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),

@@ -15,12 +15,14 @@ class Words {
       this('$count ${count == 1 ? "house" : "houses"}', '$count मकान');
   String field(Field f) => this(f.label, switch (f) {
     Field.name => 'नाम',
-    Field.father => 'पिता का नाम',
+    Field.father => 'पिता/पति का नाम',
     Field.house => 'मकान नं.',
     Field.gali => 'गली नं.',
     Field.colony => 'कॉलोनी का नाम',
     Field.bhaag => 'भाग नं.',
     Field.voter => 'मतदाता नं.',
+    Field.mobile => 'मोबाइल नंबर',
+    Field.aadhaar => 'आधार नंबर',
   });
   String group(GroupBy g) => this(g.label, switch (g) {
     GroupBy.newest => 'नए',

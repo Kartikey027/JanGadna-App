@@ -14,7 +14,7 @@ Uint8List workbook(List<Voter> voters, {bool hindi = false}) {
   final book = Excel.createExcel();
   book.rename('Sheet1', title);
   final sheet = book[title];
-  const widths = [28.0, 28.0, 16.0, 16.0, 30.0, 16.0, 18.0];
+  const widths = [28.0, 28.0, 16.0, 16.0, 30.0, 16.0, 18.0, 22.0, 24.0];
   final header = CellStyle(
     bold: true,
     fontColorHex: ExcelColor.white,
@@ -26,9 +26,17 @@ Uint8List workbook(List<Voter> voters, {bool hindi = false}) {
       ..value = TextCellValue(t.field(f))
       ..cellStyle = header;
   }
+  sheet.setColumnWidth(9, 22);
+  sheet.cell(CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: 0))
+    ..value = TextCellValue(t('Has voter ID', 'मतदाता पहचान पत्र है'))
+    ..cellStyle = header;
   for (final v in voters) {
     // Explicit text keeps leading zeros, slashes and formula-like input intact.
-    sheet.appendRow([for (final f in Field.values) TextCellValue(v[f])]);
+    sheet.appendRow([
+      for (final f in Field.values)
+        TextCellValue(f == Field.aadhaar ? v.masked : v[f]),
+      TextCellValue(v.hasId ? t('Yes', 'हाँ') : t('No', 'नहीं')),
+    ]);
   }
   return Uint8List.fromList(book.encode()!);
 }

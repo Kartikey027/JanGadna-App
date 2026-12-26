@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'offline.dart';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +23,11 @@ class RegisterPage extends StatefulWidget {
 }
 
 class _RegisterPageState extends State<RegisterPage> {
+  Timer? retry;
+  OfflineRegister? get local =>
+      widget.store is OfflineRegister ? widget.store as OfflineRegister : null;
+  bool withId = true;
+  List<Voter> get section => all.where((v) => v.hasId == withId).toList();
   final search = TextEditingController();
   final scroll = ScrollController();
   final all = <Voter>[];
@@ -28,7 +37,7 @@ class _RegisterPageState extends State<RegisterPage> {
   Area area = const Area();
   (String, String)? error;
   List<Voter> get matches =>
-      all.where((v) => area.includes(v) && v.matches(search.text)).toList();
+      section.where((v) => area.includes(v) && v.matches(search.text)).toList();
   void order(GroupBy by) {
     group = by;
     all.sort(group.compare);
@@ -51,6 +60,13 @@ class _RegisterPageState extends State<RegisterPage> {
   @override
   void initState() {
     super.initState();
+    retry = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!exporting &&
+          (local?.offline == true ||
+              local?.pending == true && local?.blocked == false)) {
+        refresh();
+      }
+    });
     lifecycle = AppLifecycleListener(
       onResume: () {
         if (!editing && !exporting) refresh();
@@ -61,6 +77,7 @@ class _RegisterPageState extends State<RegisterPage> {
 
   @override
   void dispose() {
+    retry?.cancel();
     lifecycle.dispose();
     scroll.dispose();
     search.dispose();
@@ -117,6 +134,7 @@ class _RegisterPageState extends State<RegisterPage> {
       MaterialPageRoute(
         builder: (_) => Editor(
           existing: voter,
+          hasId: withId,
           colony: area.colony,
           gali: area.gali,
           store: widget.store,
@@ -124,7 +142,10 @@ class _RegisterPageState extends State<RegisterPage> {
             if (!mounted) return;
             setState(() {
               all.removeWhere((v) => v.id == id);
-              if (saved != null) all.add(saved);
+              if (saved != null) {
+                all.add(saved);
+                withId = saved.hasId;
+              }
               if (voter == null) {
                 search.clear();
                 if (!area.active) group = GroupBy.newest;
@@ -144,7 +165,7 @@ class _RegisterPageState extends State<RegisterPage> {
 
   Future<void> export() async {
     final t = context.words;
-    final filtered = area.active || search.text.trim().isNotEmpty;
+    final filtered = matches.length != all.length;
     bool? onlyMatches = false;
     if (filtered) {
       onlyMatches = await showDialog<bool>(
@@ -229,6 +250,16 @@ class _RegisterPageState extends State<RegisterPage> {
           tooltip: t('Account', 'खाता'),
           onSelected: (_) async {
             try {
+              if (loading || exporting || local?.pending == true) {
+                notify(
+                  t(
+                    'Sync changes before signing out',
+                    'लॉग आउट से पहले बदलाव सिंक करें',
+                  ),
+                );
+                return;
+              }
+              await local?.forget();
               await widget.signOut();
             } catch (_) {
               if (mounted) {
@@ -258,14 +289,41 @@ class _RegisterPageState extends State<RegisterPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Row(
+          children: [
+            for (final value in [true, false])
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: ChoiceChip(
+                    showCheckmark: false,
+                    selected: withId == value,
+                    selectedColor: mist,
+                    label: Text(
+                      '${value ? t("With voter ID", "वोटर आईडी है") : t("Without voter ID", "वोटर आईडी नहीं")} (${all.where((v) => v.hasId == value).length})',
+                      textAlign: TextAlign.center,
+                    ),
+                    onSelected: (_) => setState(() {
+                      withId = value;
+                      search.clear();
+                      area = const Area();
+                      order(GroupBy.newest);
+                    }),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
         _Summary(
+          withId: withId,
           total: rows.length,
           today: count,
           houses: rows.map((v) => v.address).toSet().length,
           filtered: area.active || search.text.trim().isNotEmpty,
         ),
         const SizedBox(height: 14),
-        AreaFilters(area: area, rows: all, onChanged: changeArea),
+        AreaFilters(area: area, rows: section, onChanged: changeArea),
         const SizedBox(height: 10),
         TextField(
           controller: search,
@@ -300,8 +358,8 @@ class _RegisterPageState extends State<RegisterPage> {
             ),
             Text(
               t(
-                '${rows.length} of ${all.length}',
-                '${all.length} में से ${rows.length}',
+                '${rows.length} of ${section.length}',
+                '${section.length} में से ${rows.length}',
               ),
               style: const TextStyle(color: muted, fontWeight: FontWeight.w600),
             ),
@@ -369,6 +427,30 @@ class _RegisterPageState extends State<RegisterPage> {
             child: Column(
               children: [
                 toolbar(t),
+                if (local?.offline == true || local?.pending == true)
+                  Container(
+                    width: double.infinity,
+                    color: apricot,
+                    padding: const EdgeInsets.all(7),
+                    child: Text(
+                      local?.blocked == true
+                          ? t(
+                              'Sync conflict. Edit or remove the marked entry.',
+                              'सिंक में समस्या। चिह्नित रिकॉर्ड बदलें या हटाएँ।',
+                            )
+                          : local?.pending == true
+                          ? t(
+                              'Saved on device • Waiting to sync',
+                              'फ़ोन पर सहेजा • सिंक बाकी है',
+                            )
+                          : t(
+                              'Offline • Saved list',
+                              'ऑफ़लाइन • सहेजी गई सूची',
+                            ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+
                 if (loading) const LinearProgressIndicator(minHeight: 2),
                 if (error case final e?)
                   Padding(
@@ -471,6 +553,7 @@ class _RegisterPageState extends State<RegisterPage> {
                                 ),
                               _Record(
                                 voter: v,
+                                pending: local?.queued(v.id!) ?? false,
                                 onTap: canUse ? () => edit(v) : null,
                               ),
                             ],
@@ -533,13 +616,14 @@ class _RegisterPageState extends State<RegisterPage> {
 
 class _Summary extends StatelessWidget {
   const _Summary({
+    required this.withId,
     required this.filtered,
     required this.total,
     required this.today,
     required this.houses,
   });
   final int total, today, houses;
-  final bool filtered;
+  final bool filtered, withId;
   @override
   Widget build(BuildContext context) => Container(
     clipBehavior: Clip.antiAlias,
@@ -557,7 +641,9 @@ class _Summary extends StatelessWidget {
             Text(
               filtered
                   ? context.words('Matching voters', 'चुने हुए मतदाता')
-                  : context.words('Total voters', 'कुल मतदाता'),
+                  : withId
+                  ? context.words('Total voters', 'कुल मतदाता')
+                  : context.words('Without voter ID', 'बिना वोटर आईडी'),
               style: const TextStyle(
                 color: Colors.white,
                 fontSize: 16,
@@ -595,7 +681,12 @@ class _Summary extends StatelessWidget {
 }
 
 class _Record extends StatelessWidget {
-  const _Record({required this.voter, required this.onTap});
+  final bool pending;
+  const _Record({
+    required this.pending,
+    required this.voter,
+    required this.onTap,
+  });
   final Voter voter;
   final VoidCallback? onTap;
   @override
@@ -641,7 +732,7 @@ class _Record extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            '${t("Father", "पिता")}: ${v[Field.father]}',
+                            '${t("Father / husband", "पिता/पति")}: ${v[Field.father]}',
                             style: const TextStyle(color: muted, fontSize: 15),
                           ),
                         ],
@@ -659,8 +750,18 @@ class _Record extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 5),
+                if (pending)
+                  Text(
+                    t('Pending sync', 'सिंक बाकी है'),
+                    style: const TextStyle(color: Colors.deepOrange),
+                  ),
                 Text(
-                  '${t("Bhaag", "भाग")} ${v[Field.bhaag]}     ${t.field(Field.voter)} ${v[Field.voter]}',
+                  '${t.field(Field.mobile)}: ${v[Field.mobile].isEmpty ? "—" : v[Field.mobile]}',
+                ),
+                Text(
+                  !v.hasId
+                      ? '${t.field(Field.aadhaar)}: ${v.masked}'
+                      : '${t("Bhaag", "भाग")} ${v[Field.bhaag]}     ${t.field(Field.voter)} ${v[Field.voter]}',
                   style: const TextStyle(color: muted, fontSize: 14),
                 ),
               ],

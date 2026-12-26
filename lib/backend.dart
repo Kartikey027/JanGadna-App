@@ -46,6 +46,14 @@ class CloudRegister implements RegisterStore {
     }
   }
 
+  Future<Voter> insert(Voter v) async => Voter.fromJson(
+    await client
+        .from("voters")
+        .insert({"id": v.id, ...v.toJson()})
+        .select()
+        .single(),
+  );
+
   @override
   Future<Voter> save(Voter voter) async {
     final table = client.from('voters');

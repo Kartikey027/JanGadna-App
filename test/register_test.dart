@@ -25,6 +25,7 @@ Voter sample(
   Field.colony: colony,
   Field.bhaag: '01',
   Field.voter: voter,
+  Field.mobile: '9000000000',
 }, createdAt: DateTime.now().toUtc().subtract(Duration(days: age)));
 
 class MemoryStore implements RegisterStore {
@@ -72,7 +73,7 @@ void main() {
       DateTime.utc(2026, 1, 2),
     );
   });
-  test('Excel preserves all seven fields, script, leading zeroes and formula-like text', () {
+  test('Excel preserves voter fields, script, leading zeroes and formula-like text', () {
     final rows = [
       sample('सीमा', '2/10', '0001'),
       sample('=2+2', '02-A', '0002'),
@@ -80,10 +81,10 @@ void main() {
     final book = Excel.decodeBytes(workbook(rows));
     final sheet = book['Voters'];
     expect(sheet.maxRows, 3);
-    expect(sheet.maxColumns, 7);
+    expect(sheet.maxColumns, 10);
     for (var i = 0; i < rows.length; i++) {
       final cells = sheet.rows[i + 1];
-      for (final f in Field.values) {
+      for (final f in Field.values.where((f) => f != Field.aadhaar)) {
         expect(cells[f.index]!.value, isA<TextCellValue>());
         expect(cells[f.index]!.value.toString(), rows[i][f]);
       }
@@ -104,6 +105,20 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  testWidgets('without ID asks for Aadhaar and mobile only as identifiers', (
+    t,
+  ) async {
+    await open(t, MemoryStore());
+    await t.tap(find.text('Without voter ID (0)'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Add voter'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey(Field.mobile)), findsOneWidget);
+    expect(find.byKey(const ValueKey(Field.aadhaar)), findsOneWidget);
+    expect(find.byKey(const ValueKey(Field.bhaag)), findsNothing);
+    expect(find.byKey(const ValueKey(Field.voter)), findsNothing);
+  });
+
   testWidgets('full register, newest count, grouping, search and correction', (
     t,
   ) async {
@@ -121,9 +136,13 @@ void main() {
     await t.enterText(find.byType(TextField), 'ash');
     await t.pumpAndSettle();
     expect(find.text('1 of 2'), findsOneWidget);
+    await t.ensureVisible(find.text('Ashok'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Ashok'));
     await t.pumpAndSettle();
     await t.enterText(find.byKey(const ValueKey(Field.name)), 'Ashok Kumar');
+    await t.ensureVisible(find.text('Save changes'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Save changes'));
     await t.pumpAndSettle();
     expect(find.text('Ashok Kumar'), findsOneWidget);
@@ -142,11 +161,14 @@ void main() {
       await open(t, store);
       await t.tap(find.text('Add voter'));
       await t.pumpAndSettle();
+      await t.ensureVisible(find.text('Save voter'));
+      await t.pumpAndSettle();
       await t.tap(find.text('Save voter'));
       await t.pumpAndSettle();
-      expect(find.text('Required'), findsNWidgets(7));
+      expect(find.text('Required'), findsNWidgets(8));
       final v = sample('Ravi', '2A', '042');
-      for (final f in Field.values) {
+      for (final f in Field.values.where((f) => f != Field.aadhaar)) {
+        await t.ensureVisible(find.byKey(ValueKey(f)));
         await t.enterText(find.byKey(ValueKey(f)), v[f]);
       }
       await t.pumpAndSettle();
@@ -183,14 +205,20 @@ void main() {
     final sheet = Excel.decodeBytes(workbook([v], hindi: true))['मतदाता'];
     expect(sheet.rows.first.map((c) => c!.value.toString()), [
       'नाम',
-      'पिता का नाम',
+      'पिता/पति का नाम',
       'मकान नं.',
       'गली नं.',
       'कॉलोनी का नाम',
       'भाग नं.',
       'मतदाता नं.',
+      'मोबाइल नंबर',
+      'आधार नंबर',
+      'मतदाता पहचान पत्र है',
     ]);
-    expect(sheet.rows.last.map((c) => c!.value.toString()), v.fields.values);
+    expect(sheet.rows.last.map((c) => c!.value.toString()), [
+      ...v.fields.values,
+      'हाँ',
+    ]);
   });
 
   testWidgets('colony search scopes Galis, totals, prefill and house groups', (
@@ -236,6 +264,7 @@ void main() {
     expect(find.text('3'), findsOneWidget);
     await t.pageBack();
     await t.pumpAndSettle();
+    await t.ensureVisible(find.byTooltip('Clear area'));
     await t.tap(find.byTooltip('Clear area'));
     await t.pumpAndSettle();
     expect(find.text('4 of 4'), findsOneWidget);
@@ -282,9 +311,11 @@ void main() {
           .fontFamilyFallback,
       contains('NotoDevanagari'),
     );
+    await t.ensureVisible(find.text('कविता'));
+    await t.pumpAndSettle();
     await t.tap(find.text('कविता'));
     await t.pumpAndSettle();
     expect(find.text('बदलाव सहेजें'), findsOneWidget);
-    expect(find.text('पिता का नाम'), findsOneWidget);
+    expect(find.text('पिता/पति का नाम'), findsOneWidget);
   });
 }
